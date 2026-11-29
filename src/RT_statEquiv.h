@@ -270,7 +270,7 @@ public:
 					}*/
 
 					tempFnorm = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
-					if (Fnorm_old[ispec] > tempFnorm) { 
+					if (Fnorm_old[ispec] > (MIN_FNORM_RELATIVE_DECREASE + 1) * tempFnorm) { 
 						newton_rates[ispec] = rate;
 					} else {
 						switch_to_simple_iteration = true;
