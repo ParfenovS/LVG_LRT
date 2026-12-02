@@ -8,7 +8,8 @@
 #define MIN_NEWT_SCALE pow(DBL_EPSILON, (2./3.))        // minimum value of the Newton step scale, see kinsol package for the minimum step length
 #define NEWT_SCALE_REL_ACCURACY 1.e-6                   // the linesearch for Newton method will stop when scale relative change below this value
 #define DEFAULT_FNORM_STOPPING pow(DBL_EPSILON,(1./3.)) // the nonlinear solver will stop when the norm of the function is lower than this default value, see kinsol package for the default value
-#define MIN_FNORM_RELATIVE_DECREASE 0.01                // if the relative decrease in the norm of the function is lower than this value the nonlinear solver will switch from Newton method to simple iteration
+#define MIN_FNORM_RELATIVE_DECREASE 0.00001             // if the relative decrease in the norm of the function is lower than this value the nonlinear solver will switch from Newton method to simple iteration
+#define SIMPLE_ITERATION_DAMPING 0.3                    // when solver switches from Newton to simple iteration, the new solution, new_pop, of simple iteration is obtained from the current solution, cur_pop, and previous solution, prev_pop, as as new_pop = cur_pop * SIMPLE_ITERATION_DAMPING + prev_pop * (1 - SIMPLE_ITERATION_DAMPING)
 #define MIN_TAU -30.0                                   // minimum allowed optical depth
 #define BETA_ACCURACY 1.e-8                             // relative accuracy that is used for integration of escape probability over angles in beta_LVG.h file
 #define BETA_NUM_SPLINE_POINTS 10000                    // a half of the number of points that will be used to construct the spline approximating the dependence of escape probability on optical depth (beta_LVG.h)
@@ -41,3 +42,4 @@
 //#define PARTITION_FUNCTION {(0.5*0.1238 * pow(modelPhysPars::Tks, 1.4834))}   // NH3 full partition rotational function from JPL for the temperature range from 75 to 300, the function is divided by 2 assuming equal abundances of o-NH3 and p-NH3
 //#define PARTITION_FUNCTION {(3.89 * pow(modelPhysPars::Tks, 1.5) / pow(1. - exp(-524.8 / modelPhysPars::Tks), 2.))}          // CH3CN partition function from Araya et al. (2005)
 //#define PARTITION_FUNCTION {(0.48597 * pow(modelPhysPars::Tks, 1.5929))}          // CH3CN partition function fit based on CDMS data
+//#define PARTITION_FUNCTION {(0.392957 * pow(modelPhysPars::Tks, 1.49888), 0.392957 * pow(modelPhysPars::Tks, 1.49888))}          // cC3H2 full partition rotational function (this is an approximation based on the data from CDMS database in the temperature range from 37.5 to 300 K)
