@@ -113,6 +113,7 @@ private:
 	void update_external_emission(const double & time, molModel *mol)
 	{
 		// set the external emission mean intensity and dust emission coefficient
+		#pragma omp parallel for
 		for (size_t i = 0; i < mol->rad_trans.size(); i++) {
 			mol->rad_trans[i].JExtHII = dust_HII_CMB_Jext_emission->compute_JextHII(mol->rad_trans[i].nu, time); //external emission from HII region, should be separated from other types of emission because of maser beaming
 			mol->rad_trans[i].JExt = dust_HII_CMB_Jext_emission->compute_Jext_dust_CMB_file(mol->rad_trans[i].nu, time); //external emission from dust, cosmic microwave background or file
@@ -133,22 +134,38 @@ private:
 		for (size_t j = n; j-- > 0; ) {
 			dpop_dt[maxPopid] += A[maxPopid + j*n] * mol->levels[j].pop;
 		}
-		if (stage == 0) dpop_dt_old[maxPopid] = dpop_dt[maxPopid];
-		for (size_t i = n; i-- > 0; ) {
-			if (i != maxPopid) {
-				dpop_dt[i] = 0.0;
-				for (size_t j = n; j-- > 0; ) {
-					dpop_dt[i] += A[i + j*n] * mol->levels[j].pop;
-				}
-				if (stage == 0) dpop_dt_old[i] = dpop_dt[i];
-				B[i] = (BDF_coeffs[1] * oldpops[i][0] + BDF_coeffs[2] * oldpops[i][1]) / h + BDF_coeffs[3] * dpop_dt_old[i];		// TRBDF2 method formula	
-				A[i + i*n] -= BDF_coeffs[0] / h;
-				norm_local += (dpop_dt[i] - B[i]) * (dpop_dt[i] - B[i]);
+		#pragma omp parallel for reduction(+:norm_local, norm, pops_sum)
+		for (size_t i = 0; i < maxPopid; i++) {
+			dpop_dt[i] = 0.0;
+			for (size_t j = n; j-- > 0; ) {
+				dpop_dt[i] += A[i + j*n] * mol->levels[j].pop;
 			}
+			B[i] = (BDF_coeffs[1] * oldpops[i][0] + BDF_coeffs[2] * oldpops[i][1]) / h + BDF_coeffs[3] * dpop_dt_old[i];		// TRBDF2 method formula	
+			A[i + i*n] -= BDF_coeffs[0] / h;
+			norm_local += (dpop_dt[i] - B[i]) * (dpop_dt[i] - B[i]);
 			norm += dpop_dt[i] * dpop_dt[i];
-			A[maxPopid + i*n] = 1.0;	// A[maxPopid][i] = 1.0 - the equation for the level with maximum initial population is replaced by the particle number conservation law, i.e. the sum of populations should be = partition functions ratio or = 1
+			A[maxPopid + i*n] = 1.0;
 			pops_sum += mol->levels[i].pop;
 		}
+		A[maxPopid + maxPopid*n] = 1.0;	// A[maxPopid][i] = 1.0 - the equation for the level with maximum initial population is replaced by the particle number conservation law, i.e. the sum of populations should be = partition functions ratio or = 1
+		#pragma omp parallel for reduction(+:norm_local, norm, pops_sum)
+		for (size_t i = maxPopid + 1; i < n; i++) {
+			dpop_dt[i] = 0.0;
+			for (size_t j = n; j-- > 0; ) {
+				dpop_dt[i] += A[i + j*n] * mol->levels[j].pop;
+			}
+			B[i] = (BDF_coeffs[1] * oldpops[i][0] + BDF_coeffs[2] * oldpops[i][1]) / h + BDF_coeffs[3] * dpop_dt_old[i];		// TRBDF2 method formula	
+			A[i + i*n] -= BDF_coeffs[0] / h;
+			norm_local += (dpop_dt[i] - B[i]) * (dpop_dt[i] - B[i]);
+			norm += dpop_dt[i] * dpop_dt[i];
+			A[maxPopid + i*n] = 1.0;
+			pops_sum += mol->levels[i].pop;
+		}
+		if (stage == 0) {
+			for (size_t i = 0; i < n; i++) dpop_dt_old[i] = dpop_dt[i];
+		}
+		norm += dpop_dt[maxPopid] * dpop_dt[maxPopid];
+		pops_sum += mol->levels[maxPopid].pop;
 		B[maxPopid] = this->partition_function_ratio[mol->idspec]; // the sum of populations should be = partition functions ratio or = 1
 		norm_local += (B[maxPopid] - pops_sum) * (B[maxPopid] - pops_sum);
 		return make_pair(sqrt(norm), sqrt(norm_local));
