@@ -204,14 +204,14 @@ protected:
 		if (mol->rad_trans[i].tau < MIN_TAU) mol->rad_trans[i].tau = MIN_TAU; 	// MIN_TAU is defined in hiddenParameters.h
 	}
 	
-	void compute_J_S_beta(molModel *mol, const size_t & i, beta_LVG & LVG_beta, double & S, double & beta, double & out_kabs)		//computes mean intensity, source function, escape probability, and their product, absorption coeff for radiative transition i
+	void compute_J_S_beta(molModel *mol, const size_t & i, beta_LVG & LVG_beta, double & S, double & outbetaS, double & out_emiss)		//computes mean intensity, source function, escape probability, and their product, absorption and emission coeff for radiative transition i
 	{ // see also equation for Jav in Appendix A of Sobolev et al. 1997
 		const double emiss = emiss_coeff(i, mol);
 		const double kabs = abs_coeff(i, mol);
 		double beta_S;
-		out_kabs = kabs;
+		out_emiss = emiss;
 
-		beta = 1.0e00; 		// escape probability = beta(tau) -> 1 for tau -> 0.0
+		double beta = 1.0e00; 		// escape probability = beta(tau) -> 1 for tau -> 0.0
 		beta_S = 0.0e00; 		// (1 - beta) * source function;
 		if (fabs(kabs) > 0.0) {
 			beta = LVG_beta.beta(mol->rad_trans[i].tau);
@@ -221,6 +221,7 @@ protected:
 			S = 0.0;
 			beta_S = 0.5 * emiss * modelPhysPars::NdV[mol->idspec] * lineWidth / (modelPhysPars::n_mol[mol->idspec]); 	// note, that (1-b)/tau -> 0.5 for tau -> 0.0
 		}
+		outbetaS = beta_S;
 
 		mol->rad_trans[i].J = beta_S + beta * mol->rad_trans[i].JExt + 
 							  dust_HII_CMB_Jext_emission->HII_region_at_LOS * LVG_beta.betaHII_LOS(mol->rad_trans[i].tau, beamH) * mol->rad_trans[i].JExtHII + 
@@ -246,12 +247,12 @@ protected:
 		// Radiative transitions
 		#pragma omp parallel for
 		for (size_t i = 0; i < mol->rad_trans.size(); i++) {
-			double temp_var, Sf, beta, kabs;
+			double temp_var, Sf, betaS, emiss;
 			compute_tau(i, mol);
-			compute_J_S_beta(mol, i, LVG_beta, Sf, beta, kabs);
+			compute_J_S_beta(mol, i, LVG_beta, Sf, betaS, emiss);
 			
-			const size_t& up = mol->rad_trans[i].up_level;
-			const size_t& low = mol->rad_trans[i].low_level;
+			const size_t & up = mol->rad_trans[i].up_level;
+			const size_t & low = mol->rad_trans[i].low_level;
 
 			temp_var = mol->rad_trans[i].Blu * mol->rad_trans[i].J;
 			#pragma omp atomic
@@ -265,6 +266,18 @@ protected:
 			#pragma omp atomic
 			A[up + up * n] -= temp_var;       								// A[up][up] -= Aul + Bul * J , where Aul, Bul, Blu - Einstein coefficients, J - mean intensity
 		}
+	}
+
+	double dJ_dPop_low(const double & common_factor, const double & betaS, const double & Sf, const double & emiss, const double & demiss_dPop_low, const double & dkabs_dPop_low, molModel* mol) {
+		double dtau_dPop_low = HC4PI * modelPhysPars::NdV[mol->idspec] * dkabs_dPop_low;
+		double dSf_dPop_low = (HC4PI * invlineWidth) * modelPhysPars::n_mol[mol->idspec] * (demiss_dPop_low - Sf * dkabs_dPop_low) / emiss;
+		return dSf_dPop_low * betaS + dtau_dPop_low * common_factor;
+	}
+
+	double dJ_dPop_up(const double & common_factor, const double & betaS, const double & Sf, const double & emiss, const double & demiss_dPop_up, const double & dkabs_dPop_up, molModel* mol) {
+		double dtau_dPop_up = HC4PI * modelPhysPars::NdV[mol->idspec] * dkabs_dPop_up;
+		double dSf_dPop_up = (HC4PI * invlineWidth) * modelPhysPars::n_mol[mol->idspec] * (demiss_dPop_up - Sf * dkabs_dPop_up) / emiss;
+		return dSf_dPop_up * betaS + dtau_dPop_up * common_factor;
 	}
 
 	void get_A_Jac(vector <double> & A, vector <double> & Jac, beta_LVG& LVG_beta, molModel* mol) // fill the matrix A from the statistical equilibrium equations system A*pop=B, and Jacobian Jac from the non-linear system of equations Jac*dpop=-F
@@ -289,35 +302,32 @@ protected:
 		// Radiative transitions
 		#pragma omp parallel for
 		for (size_t i = 0; i < mol->rad_trans.size(); i++) {
-			double temp_var, temp_var_Jac, Sf, beta, kabs;
+			double temp_var, Sf, betaS, emiss;
 			compute_tau(i, mol);
-			compute_J_S_beta(mol, i, LVG_beta, Sf, beta, kabs);
-			double common_multiplier = (mol->rad_trans[i].JExt - Sf) * LVG_beta.DbetaDtau(mol->rad_trans[i].tau) +
-					dust_HII_CMB_Jext_emission->HII_region_at_LOS * LVG_beta.DbetaHIIDtau_LOS(mol->rad_trans[i].tau, beamH) * mol->rad_trans[i].JExtHII +
-					(1 - dust_HII_CMB_Jext_emission->HII_region_at_LOS) * LVG_beta.DbetaHIIDtau_pump(mol->rad_trans[i].tau, beamH) * mol->rad_trans[i].JExtHII;
+			compute_J_S_beta(mol, i, LVG_beta, Sf, betaS, emiss);
 
-			const size_t& up = mol->rad_trans[i].up_level;
-			const size_t& low = mol->rad_trans[i].low_level;
+			const size_t & up = mol->rad_trans[i].up_level;
+			const size_t & low = mol->rad_trans[i].low_level;
 
-			double blend_demiss_dnlow = 0.0;								// derivative of emission coefficient on population of the lower level of radiative transition taking into account line blending
-			double blend_dkabs_dnlow = mol->rad_trans[i].Blu;				// derivative of absorption coefficient on population of the lower level of radiative transition taking into account line blending
-			double blend_demiss_dnup = mol->rad_trans[i].A;								// derivative of emission coefficient on population of the upper level of radiative transition taking into account line blending
-			double blend_dkabs_dnup = -mol->rad_trans[i].Bul;				// derivative of absorption coefficient on population of the upper level of radiative transition taking into account line blending
+			for (const auto& [key, value] : mol->rad_trans[i].demiss_dpop_up) mol->rad_trans[i].demiss_dpop_up[key] = 0.0;
+			for (const auto& [key, value] : mol->rad_trans[i].dkabs_dpop_low) mol->rad_trans[i].dkabs_dpop_low[key] = 0.0;
+			for (const auto& [key, value] : mol->rad_trans[i].dkabs_dpop_up) mol->rad_trans[i].dkabs_dpop_up[key] = 0.0;
+
+			mol->rad_trans[i].demiss_dpop_up[low] = 0.0;
+			mol->rad_trans[i].demiss_dpop_up[up] = mol->rad_trans[i].A;
+			mol->rad_trans[i].dkabs_dpop_low[low] = mol->rad_trans[i].Blu;
+			mol->rad_trans[i].dkabs_dpop_up[up] = -mol->rad_trans[i].Bul;
 			for (size_t j = 0; j < mol->rad_trans[i].blends.size(); j++) {
 				if (mol->idspec == mol->rad_trans[i].blends[j].ispec) {
 					const double vel_fac = mol->rad_trans[i].blends[j].fac;
-					if (low == mol->rad_trans[mol->rad_trans[i].blends[j].id].up_level) {
-						blend_demiss_dnlow += mol->rad_trans[mol->rad_trans[i].blends[j].id].A * vel_fac;
-						blend_dkabs_dnlow -= mol->rad_trans[mol->rad_trans[i].blends[j].id].Bul * vel_fac;
-					}
-					if (low == mol->rad_trans[mol->rad_trans[i].blends[j].id].low_level) blend_dkabs_dnlow += mol->rad_trans[mol->rad_trans[i].blends[j].id].Blu * vel_fac;
-					if (up == mol->rad_trans[mol->rad_trans[i].blends[j].id].up_level) {
-						blend_demiss_dnup += mol->rad_trans[mol->rad_trans[i].blends[j].id].A * vel_fac;
-						blend_dkabs_dnup -= mol->rad_trans[mol->rad_trans[i].blends[j].id].Bul * vel_fac;
-					}
-					if (up == mol->rad_trans[mol->rad_trans[i].blends[j].id].low_level) blend_dkabs_dnup += mol->rad_trans[mol->rad_trans[i].blends[j].id].Blu * vel_fac;
+					mol->rad_trans[i].demiss_dpop_up[mol->rad_trans[mol->rad_trans[i].blends[j].id].up_level] += mol->rad_trans[mol->rad_trans[i].blends[j].id].A * vel_fac;
+					mol->rad_trans[i].dkabs_dpop_low[mol->rad_trans[mol->rad_trans[i].blends[j].id].low_level] += mol->rad_trans[mol->rad_trans[i].blends[j].id].Blu * vel_fac;
+					mol->rad_trans[i].dkabs_dpop_up[mol->rad_trans[mol->rad_trans[i].blends[j].id].up_level] -= mol->rad_trans[mol->rad_trans[i].blends[j].id].Bul * vel_fac;
 				}
 			}
+
+			double common_factor = LVG_beta.DbetaDtau(mol->rad_trans[i].tau) * (mol->rad_trans[i].JExt - Sf) + 
+					dust_HII_CMB_Jext_emission->HII_region_at_LOS * LVG_beta.DbetaHIIDtau_LOS(mol->rad_trans[i].tau, beamH) * mol->rad_trans[i].JExtHII + (1 - dust_HII_CMB_Jext_emission->HII_region_at_LOS) * LVG_beta.DbetaHIIDtau_pump(mol->rad_trans[i].tau, beamH) * mol->rad_trans[i].JExtHII;
 
 			temp_var = mol->rad_trans[i].Blu * mol->rad_trans[i].J;
 			#pragma omp atomic
@@ -325,15 +335,12 @@ protected:
 			#pragma omp atomic
 			A[low + low * n] -= temp_var;    									// A[low][low] -= Blu * J
 
-			double dS_dnlow_beta = HC4PI * invlineWidth * modelPhysPars::n_mol[mol->idspec] * (blend_demiss_dnlow - Sf * blend_dkabs_dnlow);	// derivative of source function on population of the lower level of radiative transition * (1 - beta)
-			if (fabs(kabs) > 0.0) dS_dnlow_beta *= (1. - beta) / kabs;
-			else dS_dnlow_beta *= 0.5 * modelPhysPars::NdV[mol->idspec] * lineWidth / (modelPhysPars::n_mol[mol->idspec]); // (1-b)/tau -> 0.5 for tau -> 0.0
-			double dtau_dnlow = HC4PI * modelPhysPars::NdV[mol->idspec] * blend_dkabs_dnlow;													// derivative of optical depth on population of the lower level of radiative transition
-			temp_var_Jac = (mol->levels[low].pop * mol->rad_trans[i].Blu - mol->levels[up].pop * mol->rad_trans[i].Bul) * (dS_dnlow_beta + dtau_dnlow * common_multiplier);
+			double dF_dPop_low = temp_var + (mol->levels[low].pop * mol->rad_trans[i].Blu - mol->levels[up].pop * mol->rad_trans[i].Bul) * 
+				dJ_dPop_low(common_factor, betaS, Sf, emiss, mol->rad_trans[i].demiss_dpop_up[low], mol->rad_trans[i].dkabs_dpop_low[low], mol);
 			#pragma omp atomic
-			Jac[up + low * n] += temp_var + temp_var_Jac;
+			Jac[up + low * n] += dF_dPop_low;
 			#pragma omp atomic
-			Jac[low + low * n] -= (temp_var + temp_var_Jac);
+			Jac[low + low * n] -= dF_dPop_low;
 
 			temp_var = (mol->rad_trans[i].A + mol->rad_trans[i].Bul * mol->rad_trans[i].J);
 			#pragma omp atomic
@@ -341,15 +348,35 @@ protected:
 			#pragma omp atomic
 			A[up + up * n] -= temp_var;       								// A[up][up] -= Aul + Bul * J , where Aul, Bul, Blu - Einstein coefficients, J - mean intensity
 
-			double dS_dnup_beta = HC4PI * invlineWidth * modelPhysPars::n_mol[mol->idspec] * (blend_demiss_dnup - Sf * blend_dkabs_dnup);	// derivative of source function on population of the upper level of radiative transition * (1 - beta)
-			if (fabs(kabs) > 0.0) dS_dnup_beta *= (1. - beta) / kabs;
-			else dS_dnup_beta *= 0.5 * modelPhysPars::NdV[mol->idspec] * lineWidth / (modelPhysPars::n_mol[mol->idspec]); // (1-b)/tau -> 0.5 for tau -> 0.0
-			double dtau_dnup = HC4PI * modelPhysPars::NdV[mol->idspec] * blend_dkabs_dnup;													// derivative of optical depth on population of the upper level of radiative transition
-			temp_var_Jac = (mol->levels[up].pop * mol->rad_trans[i].Bul - mol->levels[low].pop * mol->rad_trans[i].Blu) * (dS_dnup_beta + dtau_dnup * common_multiplier);
+			double dF_dPop_up = temp_var + (mol->levels[up].pop * mol->rad_trans[i].Bul - mol->levels[low].pop * mol->rad_trans[i].Blu) * 
+				dJ_dPop_up(common_factor, betaS, Sf, emiss, mol->rad_trans[i].demiss_dpop_up[up], mol->rad_trans[i].dkabs_dpop_up[up], mol);
 			#pragma omp atomic
-			Jac[low + up * n] += temp_var + temp_var_Jac;
+			Jac[low + up * n] += dF_dPop_up;
 			#pragma omp atomic
-			Jac[up + up * n] -= (temp_var + temp_var_Jac);
+			Jac[up + up * n] -= dF_dPop_up;
+			
+			for (size_t j = 0; j < mol->rad_trans[i].blends.size(); j++) {
+				if (mol->idspec == mol->rad_trans[i].blends[j].ispec) {
+					const size_t & bup = mol->rad_trans[mol->rad_trans[i].blends[j].id].up_level;
+					const size_t & blow = mol->rad_trans[mol->rad_trans[i].blends[j].id].low_level;
+					if (!(blow == up || blow == low)) {
+						dF_dPop_low = (mol->levels[low].pop * mol->rad_trans[i].Blu - mol->levels[up].pop * mol->rad_trans[i].Bul) * 
+							dJ_dPop_low(common_factor, betaS, Sf, emiss, mol->rad_trans[i].demiss_dpop_up[blow], mol->rad_trans[i].dkabs_dpop_low[blow], mol);
+						#pragma omp atomic
+						Jac[up + blow * n] += dF_dPop_low;
+						#pragma omp atomic
+						Jac[low + blow * n] -= dF_dPop_low;
+					}
+					if (!(bup == up || bup == low)) {
+						dF_dPop_up = (mol->levels[up].pop * mol->rad_trans[i].Bul - mol->levels[low].pop * mol->rad_trans[i].Blu) * 
+							dJ_dPop_up(common_factor, betaS, Sf, emiss, mol->rad_trans[i].demiss_dpop_up[bup], mol->rad_trans[i].dkabs_dpop_up[bup], mol);
+						#pragma omp atomic
+						Jac[low + bup * n] += dF_dPop_up;
+						#pragma omp atomic
+						Jac[up + bup * n] -= dF_dPop_up;
+					}
+				}
+			}
 		}
 	}
 
@@ -420,7 +447,7 @@ protected:
 		std::function<double(const double &)> profile_shape = [](const double & velf) -> double { return 0.0; };
 		if (line_profile_shape == "r") { 	// choosing line profile shape
 			profile_shape = [this](const double & velf) -> double {
-				return 1. - velf / lineWidth;
+				return min(fabs(1. - velf / lineWidth), 1.0);
 			};
 		} else if (line_profile_shape == "g") {
 			profile_shape = [this](const double & velf) -> double {
@@ -555,7 +582,7 @@ protected:
 		}
 		double pops_sum = 0;
 		for (size_t i = mol->levels.size(); i-- > 0; ) {
-			if (!isnan(pop[i]) && pop[i] > 0.0 && pop[i] < 1.0) mol->levels[i].pop = min(max(pop[i], MIN_POP), MAX_POP);
+			if (MIN_POP <= pop[i] && pop[i] <= MAX_POP) mol->levels[i].pop = pop[i];
 			pops_sum += mol->levels[i].pop;
 		}
 		pops_sum = partition_function_ratio[mol->idspec] / pops_sum;
