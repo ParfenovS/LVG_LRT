@@ -31,35 +31,40 @@ private:
 
 		double pops_sum = 0.0;
 		double Fnorm = 0.0;
-		for (size_t i = n; i-- > maxPopid + 1; ) {
+		#pragma omp parallel for reduction(+:pops_sum) reduction(max:Fnorm)
+		for (size_t i = 0; i < maxPopid; i++) {
 			F[i] = 0.0;
 			for (size_t j = n; j-- > 0; ) {
 				F[i] += A[i + j * n] * mol->levels[j].pop;
 			}
 			F[i] = - F[i];
+			Fnorm = max(F[i] * F[i] * fscale[i], Fnorm);
 			B[i] = 0.0;
-			Fnorm += F[i] * F[i] * fscale[i];
+			//Fnorm += F[i] * F[i] * fscale[i];
 			pops_sum += mol->levels[i].pop;
 			Jac[maxPopid + i * n] = 1.0;
 			A[maxPopid + i * n] = 1.0;
 		}
 		Jac[maxPopid + maxPopid * n] = 1.0;
 		A[maxPopid + maxPopid * n] = 1.0;
-		for (size_t i = maxPopid; i-- > 0; ) {
+		#pragma omp parallel for reduction(+:pops_sum) reduction(max:Fnorm)
+		for (size_t i = maxPopid + 1; i < n; i++) {
 			F[i] = 0.0;
 			for (size_t j = n; j-- > 0; ) {
 				F[i] += A[i + j * n] * mol->levels[j].pop;
 			}
 			F[i] = - F[i];
+			Fnorm = max(F[i] * F[i] * fscale[i], Fnorm);
 			B[i] = 0.0;
-			Fnorm += F[i] * F[i] * fscale[i];
+			//Fnorm += F[i] * F[i] * fscale[i];
 			pops_sum += mol->levels[i].pop;
 			Jac[maxPopid + i * n] = 1.0;
 			A[maxPopid + i * n] = 1.0;
 		}
 		pops_sum += mol->levels[maxPopid].pop;
 		F[maxPopid] = this->partition_function_ratio[mol->idspec] - pops_sum;
-		Fnorm += F[maxPopid] * F[maxPopid] * fscale[maxPopid];
+		Fnorm = max(F[maxPopid] * F[maxPopid] * fscale[maxPopid], Fnorm);
+		//Fnorm += F[maxPopid] * F[maxPopid] * fscale[maxPopid];
 		B[maxPopid] = this->partition_function_ratio[mol->idspec]; // the sum of populations should be = partition functions ratio or = 1 multiplied by A[0][0] for numerical stability
 		return sqrt(Fnorm);
 	}
@@ -76,27 +81,29 @@ private:
 		get_A(A, LVG_beta, mol);
 
 		double Fnorm = 0.0;
-		double F;
 		double pops_sum = 0.0;
-		for (size_t i = n; i-- > maxPopid + 1; ) {
-			F = 0.0;
+		#pragma omp parallel for reduction(+:Fnorm, pops_sum)
+		for (size_t i = 0; i < maxPopid; i++) {
+			double F = 0.0;
+			for (size_t j = n; j-- > 0; ) F += A[i + j * n] * pop[j];
+			Fnorm += F * F * fscale[i];
+			mol->levels[i].pop = temp_pop[i];
+			pops_sum += pop[i];
+		}
+		#pragma omp parallel for reduction(+:Fnorm, pops_sum)
+		for (size_t i = maxPopid + 1; i < n; i++) {
+			double F = 0.0;
 			for (size_t j = n; j-- > 0; ) F += A[i + j * n] * pop[j];
 			Fnorm += F * F * fscale[i];
 			mol->levels[i].pop = temp_pop[i];
 			pops_sum += pop[i];
 		}
 		mol->levels[maxPopid].pop = temp_pop[maxPopid];
-		for (size_t i = maxPopid; i-- > 0; ) {
-			F = 0.0;
-			for (size_t j = n; j-- > 0; ) F += A[i + j * n] * pop[j];
-			Fnorm += F * F * fscale[i];
-			mol->levels[i].pop = temp_pop[i];
-			pops_sum += pop[i];
-		}
 		pops_sum += pop[maxPopid];
-		F = this->partition_function_ratio[mol->idspec] - pops_sum;
+		double F = this->partition_function_ratio[mol->idspec] - pops_sum;
 		Fnorm += F * F * fscale[maxPopid];
 		return sqrt(Fnorm);
+		//return sqrt(fabs(Fnorm - (n - 1)));
 	}
 
 	void prepare_results_for_output(beta_LVG & LVG_beta)
@@ -173,32 +180,37 @@ public:
 		}
 
 		vector <double> Fnorm_old(modelPhysPars::nSpecies);
+		vector <double> Fnorm_new(modelPhysPars::nSpecies);
 		vector <double> newton_rates(modelPhysPars::nSpecies);
 
 		vector <size_t> max_pop_id(modelPhysPars::nSpecies);
 		vector <vector <double> > fscale(modelPhysPars::nSpecies);
+
+		find_blends(); // find overlapping lines
+
 		for (size_t ispec = 0; ispec < modelPhysPars::nSpecies; ispec++) {
 			Fnorm_old[ispec] = 1.e60;
+			Fnorm_new[ispec] = 1.e60;
 			max_pop_id[ispec] = 0;
 			double max_pop = mols[ispec].levels[0].pop;
 			fscale[ispec].resize(mols[ispec].levels.size());
-			fscale[ispec][0] = 1.0;
+			fscale[ispec][0] = 0.0;
 			for (size_t i = 1; i < mols[ispec].levels.size(); i++) {
 				if (mols[ispec].levels[i].pop > max_pop) {
 					max_pop = mols[ispec].levels[i].pop;
 					max_pop_id[ispec] = i;
 				}
-				fscale[ispec][i] = 1.0;
+				fscale[ispec][i] = 0.0;
 			}
 			populate_matrix_vector(A[ispec], Jac[ispec], dpop[ispec], pop[ispec], fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
 			for (size_t i = 0; i < mols[ispec].levels.size(); i++) {
-				fscale[ispec][i] = 0.0;
 				for (size_t j = 0; j < mols[ispec].levels.size(); j++) {
-					fscale[ispec][i] = max(fscale[ispec][i], fabs(A[ispec][i + j * mols[ispec].levels.size()]));
+					fscale[ispec][i] += A[ispec][i + j * mols[ispec].levels.size()] * mols[ispec].levels[j].pop;
 				}
+				fscale[ispec][i] = max(10 * MAX_DpopsDt_EPS, fabs(fscale[ispec][i]));
+				fscale[ispec][i] = 1.0 / (fscale[ispec][i] * fscale[ispec][i]);
 			}
 			fscale[ispec][max_pop_id[ispec]] = 1.0;
-			for (size_t i = 0; i < mols[ispec].levels.size(); i++) fscale[ispec][i] = 1.0 / (fscale[ispec][i] * fscale[ispec][i]);
 		}
 
 		double MaxRPopDiff;
@@ -208,24 +220,22 @@ public:
 		unsigned int iter = 1;
 		double Fnorm = 0.0;
 		double tempFnorm = 0.0;
-		bool there_are_blended_lines = false;
 		double rate = 1.0;
 		bool switch_to_simple_iteration = false;
-		bool update_fscale = false;
 		double dummy_pop_norm = 1.e-30;
 		do {
 			Fnorm = 0.0;
 			switch_to_simple_iteration = false;
-			update_fscale = false;
 			for (size_t ispec = 0; ispec < modelPhysPars::nSpecies; ispec++) {
 				tempFnorm = populate_matrix_vector(A[ispec], Jac[ispec], dpop[ispec], pop[ispec], fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
 				Fnorm = max(Fnorm, tempFnorm);
-				Fnorm_old[ispec] = tempFnorm;
-				//double cond_number = get_condition_number(A[ispec].data(), &mols[ispec]);
+				//Fnorm_old[ispec] = tempFnorm;
+				//double cond_number = get_condition_number(Jac[ispec].data(), &mols[ispec]);
+				//cerr << ispec << " cond = " << cond_number << endl;
 				size_t solveStatEqSuccess = solve_eq_sys(Jac[ispec].data(), dpop[ispec].data(), &mols[ispec]);		// solve the equation system Jac*dpop = -F
 				if (solveStatEqSuccess != 0) {						// the solution can't be found
-					cerr << "#error: Newton solve_eq_sys failed, info = " << solveStatEqSuccess << endl;
-					return 1;
+					//cerr << "#error: Newton solve_eq_sys failed, info = " << solveStatEqSuccess << endl;
+					switch_to_simple_iteration = true;
 				}
 				rate = 1.0;
 				// see kinsol package for the step length calculations according to the bounds on the solution vector, https://github.com/LLNL/sundials/tree/main/src/kinsol
@@ -244,7 +254,7 @@ public:
 						rate = 0.5 * (rate1 + rate2);
 						tempFnorm1 = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate - MIN_NEWT_SCALE, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
 						tempFnorm2 = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate + MIN_NEWT_SCALE, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
-						Df_Drate = (tempFnorm2 - tempFnorm1);// / (8. * MIN_NEWT_SCALE);
+						Df_Drate = (tempFnorm2 - tempFnorm1);
 						if (Df_Drate > 0.0) rate2 = rate;
 						else if (Df_Drate < 0.0) rate1 = rate;
 						else break;
@@ -269,13 +279,13 @@ public:
 						rate1 = max(MIN_NEWT_SCALE, rate - rate_step);
 						rate2 = min(max_rate, rate + rate_step);
 					}*/
-					tempFnorm = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
-					if (tempFnorm > Fnorm_old[ispec]) update_fscale = true;
-					if (fabs(Fnorm_old[ispec] - tempFnorm) > 0.5 * MIN_FNORM_RELATIVE_DECREASE * (Fnorm_old[ispec] + tempFnorm)) { 
+					tempFnorm1 = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], 0.0, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
+					tempFnorm2 = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
+					Fnorm_old[ispec] = tempFnorm1;
+					if (fabs(tempFnorm2 - tempFnorm1) > (0.5 * MIN_FNORM_RELATIVE_DECREASE) * (tempFnorm1 + tempFnorm2)) {
 						newton_rates[ispec] = rate;
-					} else {
-						switch_to_simple_iteration = true;
-					}
+						Fnorm_new[ispec] = tempFnorm2;
+					} else switch_to_simple_iteration = true;
 				} else {
 					switch_to_simple_iteration = true;
 				}
@@ -288,29 +298,47 @@ public:
 						cerr << "#error: simple iteration solve_eq_sys failed, info = " << solveStatEqSuccess << endl;
 						return 1;
 					}
-					for (size_t i = 0; i < mols[ispec].levels.size(); i++) pop[ispec][i] = SIMPLE_ITERATION_DAMPING * pop[ispec][i] + (1.0 - SIMPLE_ITERATION_DAMPING) * mols[ispec].levels[i].pop;
+					for (size_t i = 0; i < mols[ispec].levels.size(); i++) {
+						dpop[ispec][i] = pop[ispec][i] - mols[ispec].levels[i].pop;
+					}
+					rate = 1.0;
+					for (size_t i = 0; i < mols[ispec].levels.size(); i++) {
+						const double & cur_pop = dpop[ispec][i] + mols[ispec].levels[i].pop;
+						if ((cur_pop <= 0.0 || cur_pop > 1.0) && fabs(dpop[ispec][i]) > 0.0) {
+							rate = min(rate, mols[ispec].levels[i].pop / fabs(dpop[ispec][i]));
+						}
+					}
+					double rate1 = MIN_NEWT_SCALE;
+					double rate2 = rate;
+					double tempFnorm1, tempFnorm2, Df_Drate, old_rate;
+					do {
+						old_rate = rate;
+						rate = 0.5 * (rate1 + rate2);
+						tempFnorm1 = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate - MIN_NEWT_SCALE, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
+						tempFnorm2 = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate + MIN_NEWT_SCALE, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
+						Df_Drate = (tempFnorm2 - tempFnorm1);
+						if (Df_Drate > 0.0) rate2 = rate;
+						else if (Df_Drate < 0.0) rate1 = rate;
+						else break;
+					} while (fabs(rate - old_rate) > NEWT_SCALE_REL_ACCURACY * old_rate);
+					newton_rates[ispec] = rate;
+					Fnorm_old[ispec] = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], 0.0, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
+					Fnorm_new[ispec] = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
 				}
-			} else {
-				for (size_t ispec = 0; ispec < modelPhysPars::nSpecies; ispec++) {
-					for (size_t i = 0; i < mols[ispec].levels.size(); i++) pop[ispec][i] = fma(dpop[ispec][i], newton_rates[ispec], mols[ispec].levels[i].pop);
-				}
+			}
+			for (size_t ispec = 0; ispec < modelPhysPars::nSpecies; ispec++) {
+				for (size_t i = 0; i < mols[ispec].levels.size(); i++) pop[ispec][i] = fma(dpop[ispec][i], newton_rates[ispec], mols[ispec].levels[i].pop);
 			}
 			levelWithMaxRPopDiff = 0;
 			speciesWithMaxRPopDiff = 0;
 			MaxRPopDiff = -1.0;
+			bool update_fscale = false;
 			for (size_t ispec = 0; ispec < modelPhysPars::nSpecies; ispec++) {
 				update_check_pops(&mols[ispec], pop[ispec], speciesWithMaxRPopDiff, levelWithMaxRPopDiff, MaxRPopDiff, iter, oldpops_Ng[ispec], dummy_pop_norm);
+				if (Fnorm_new[ispec] > Fnorm_old[ispec]) update_fscale = true;
 			}
 			if (cerr_output_iter_progress) {
 				cerr << iter << " Fnorm= " << Fnorm << " max.dev.= " << MaxRPopDiff << " mol/level with max.dev.= " << speciesWithMaxRPopDiff << " / " << levelWithMaxRPopDiff << endl;
-			}
-			iter += 1;
-			if (Fnorm <= MAX_DpopsDt_EPS && !there_are_blended_lines) {
-				if (lineWidth > DBL_EPSILON) there_are_blended_lines = find_blends(); // find overlapping lines
-				if (there_are_blended_lines) {
-					Fnorm = 1.1 * MAX_DpopsDt_EPS;
-					update_fscale = true;
-				}
 			}
 			if (update_fscale) {
 				for (size_t ispec = 0; ispec < modelPhysPars::nSpecies; ispec++) {
@@ -318,14 +346,16 @@ public:
 					for (size_t i = 0; i < mols[ispec].levels.size(); i++) {
 						fscale[ispec][i] = 0.0;
 						for (size_t j = 0; j < mols[ispec].levels.size(); j++) {
-							fscale[ispec][i] = max(fscale[ispec][i], fabs(A[ispec][i + j * mols[ispec].levels.size()]));
+							fscale[ispec][i] += A[ispec][i + j * mols[ispec].levels.size()] * mols[ispec].levels[j].pop;
 						}
+						fscale[ispec][i] = max(10 * MAX_DpopsDt_EPS, fabs(fscale[ispec][i]));
+						fscale[ispec][i] = 1.0 / (fscale[ispec][i] * fscale[ispec][i]);
 					}
 					fscale[ispec][max_pop_id[ispec]] = 1.0;
-					for (size_t i = 0; i < mols[ispec].levels.size(); i++) fscale[ispec][i] = 1.0 / (fscale[ispec][i] * fscale[ispec][i]);
 				}
 			}
-		} while (Fnorm > MAX_DpopsDt_EPS && iter <= maxNumberOfIterations);
+			iter += 1;
+		} while ((Fnorm > MAX_DpopsDt_EPS || MaxRPopDiff > POP_REL_DIFF_STOP) && iter <= maxNumberOfIterations);
 
 		if (iter > maxNumberOfIterations) cerr << "#warning: maximum number of iterations has exceeded Fnorm= " << Fnorm << " max.dev.= " << MaxRPopDiff << " level with max.dev.= " << levelWithMaxRPopDiff << endl;
 		
