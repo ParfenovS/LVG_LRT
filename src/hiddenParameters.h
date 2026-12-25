@@ -7,9 +7,9 @@
 //
 #define MIN_NEWT_SCALE pow(DBL_EPSILON, (2./3.))        // minimum value of the Newton step scale, see kinsol package for the minimum step length
 #define NEWT_SCALE_REL_ACCURACY 1.e-6                   // the linesearch for Newton method will stop when scale relative change below this value
-#define DEFAULT_FNORM_STOPPING pow(DBL_EPSILON,(1./3.)) // the nonlinear solver will stop when the norm of the function is lower than this default value, see kinsol package for the default value
+#define DEFAULT_FNORM_STOPPING pow(DBL_EPSILON,(1./3.)) // the nonlinear solver will stop when the norm of the function is lower than DEFAULT_FNORM_STOPPING and populataion changes < POP_REL_DIFF_STOP. This default value is taken from kinsol package
+#define POP_REL_DIFF_STOP 1.e-2                         // the nonlinear solver will stop when the relativel change of level populations between iterations is lower than POP_REL_DIFF_STOP and function norm < DEFAULT_FNORM_STOPPING
 #define MIN_FNORM_RELATIVE_DECREASE 0.00001             // if the relative decrease in the norm of the function is lower than this value the nonlinear solver will switch from Newton method to simple iteration
-#define SIMPLE_ITERATION_DAMPING 0.3                    // when solver switches from Newton to simple iteration, the new solution, new_pop, of simple iteration is obtained from the current solution, cur_pop, and previous solution, prev_pop, as as new_pop = cur_pop * SIMPLE_ITERATION_DAMPING + prev_pop * (1 - SIMPLE_ITERATION_DAMPING)
 #define MIN_TAU -30.0                                   // minimum allowed optical depth
 #define BETA_ACCURACY 1.e-8                             // relative accuracy that is used for integration of escape probability over angles in beta_LVG.h file
 #define BETA_NUM_SPLINE_POINTS 10000                    // a half of the number of points that will be used to construct the spline approximating the dependence of escape probability on optical depth (beta_LVG.h)
