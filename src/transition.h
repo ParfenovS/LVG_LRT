@@ -1,5 +1,6 @@
 #pragma once
 #include <vector>
+#include <unordered_map>
 
 class radiative_transition		// stores the data for a given radiative transition
 {
@@ -30,6 +31,9 @@ public:
 	double J, JExt, JExtHII;
 	double taud_in, emiss_dust, kabs_dust;
 	double Tex, Tbr;
+	std::unordered_map<size_t, double> demiss_dpop_up;
+	std::unordered_map<size_t, double> dkabs_dpop_low;
+	std::unordered_map<size_t, double> dkabs_dpop_up;
 	std::vector <lineOverlapping> blends; //the definition of lineOverlapping structure is in lineOverlapping.h file
 
 	radiative_transition() noexcept
