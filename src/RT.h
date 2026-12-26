@@ -473,7 +473,6 @@ protected:
 					if (vel_fac < lineWidth) {
 						mols[ispec0].rad_trans[i].add_overlapped_line(ispec0, j, profile_shape(vel_fac));
 						mols[ispec0].rad_trans[j].add_overlapped_line(ispec0, i, profile_shape(vel_fac));
-						#pragma omp atomic
 						there_are_blends = true;
 					}
 				}
@@ -495,7 +494,6 @@ protected:
 							}
 							if (vel_fac < lineWidth) {
 								mols[ispec0].rad_trans[i].add_overlapped_line(ispec, j, profile_shape(vel_fac));
-								#pragma omp atomic
 								there_are_blends = true;
 							}
 						}
