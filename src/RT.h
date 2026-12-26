@@ -245,9 +245,9 @@ protected:
 		}
 
 		// Radiative transitions
-		#pragma omp parallel for
+		double temp_var, Sf, betaS, emiss;
+		#pragma omp parallel for private(temp_var, Sf, betaS, emiss)
 		for (size_t i = 0; i < mol->rad_trans.size(); i++) {
-			double temp_var, Sf, betaS, emiss;
 			compute_tau(i, mol);
 			compute_J_S_beta(mol, i, LVG_beta, Sf, betaS, emiss);
 			
@@ -293,16 +293,16 @@ protected:
 			Jac[i + i * n] = -mol->coll_trans[i][i];
 			for (size_t j = i + 1; j < n; j++) {
 				A[i + j * n] = mol->coll_trans[j][i];
-				A[j + i * n] = mol->coll_trans[i][j];
 				Jac[i + j * n] = mol->coll_trans[j][i];
+				A[j + i * n] = mol->coll_trans[i][j];
 				Jac[j + i * n] = mol->coll_trans[i][j];
 			}
 		}
 
 		// Radiative transitions
-		#pragma omp parallel for
+		double temp_var, Sf, betaS, emiss, common_factor, dF_dPop_low, dF_dPop_up;
+		#pragma omp parallel for private(temp_var, Sf, betaS, emiss, common_factor, dF_dPop_low, dF_dPop_up)
 		for (size_t i = 0; i < mol->rad_trans.size(); i++) {
-			double temp_var, Sf, betaS, emiss;
 			compute_tau(i, mol);
 			compute_J_S_beta(mol, i, LVG_beta, Sf, betaS, emiss);
 
@@ -319,14 +319,14 @@ protected:
 			mol->rad_trans[i].dkabs_dpop_up[up] = -mol->rad_trans[i].Bul;
 			for (size_t j = 0; j < mol->rad_trans[i].blends.size(); j++) {
 				if (mol->idspec == mol->rad_trans[i].blends[j].ispec) {
-					const double vel_fac = mol->rad_trans[i].blends[j].fac;
+					const double & vel_fac = mol->rad_trans[i].blends[j].fac;
 					mol->rad_trans[i].demiss_dpop_up[mol->rad_trans[mol->rad_trans[i].blends[j].id].up_level] += mol->rad_trans[mol->rad_trans[i].blends[j].id].A * vel_fac;
 					mol->rad_trans[i].dkabs_dpop_low[mol->rad_trans[mol->rad_trans[i].blends[j].id].low_level] += mol->rad_trans[mol->rad_trans[i].blends[j].id].Blu * vel_fac;
 					mol->rad_trans[i].dkabs_dpop_up[mol->rad_trans[mol->rad_trans[i].blends[j].id].up_level] -= mol->rad_trans[mol->rad_trans[i].blends[j].id].Bul * vel_fac;
 				}
 			}
 
-			double common_factor = LVG_beta.DbetaDtau(mol->rad_trans[i].tau) * (mol->rad_trans[i].JExt - Sf) + 
+			common_factor = LVG_beta.DbetaDtau(mol->rad_trans[i].tau) * (mol->rad_trans[i].JExt - Sf) + 
 					dust_HII_CMB_Jext_emission->HII_region_at_LOS * LVG_beta.DbetaHIIDtau_LOS(mol->rad_trans[i].tau, beamH) * mol->rad_trans[i].JExtHII + (1 - dust_HII_CMB_Jext_emission->HII_region_at_LOS) * LVG_beta.DbetaHIIDtau_pump(mol->rad_trans[i].tau, beamH) * mol->rad_trans[i].JExtHII;
 
 			temp_var = mol->rad_trans[i].Blu * mol->rad_trans[i].J;
@@ -335,7 +335,7 @@ protected:
 			#pragma omp atomic
 			A[low + low * n] -= temp_var;    									// A[low][low] -= Blu * J
 
-			double dF_dPop_low = temp_var + (mol->levels[low].pop * mol->rad_trans[i].Blu - mol->levels[up].pop * mol->rad_trans[i].Bul) * 
+			dF_dPop_low = temp_var + (mol->levels[low].pop * mol->rad_trans[i].Blu - mol->levels[up].pop * mol->rad_trans[i].Bul) * 
 				dJ_dPop_low(common_factor, betaS, Sf, emiss, mol->rad_trans[i].demiss_dpop_up[low], mol->rad_trans[i].dkabs_dpop_low[low], mol);
 			#pragma omp atomic
 			Jac[up + low * n] += dF_dPop_low;
@@ -348,7 +348,7 @@ protected:
 			#pragma omp atomic
 			A[up + up * n] -= temp_var;       								// A[up][up] -= Aul + Bul * J , where Aul, Bul, Blu - Einstein coefficients, J - mean intensity
 
-			double dF_dPop_up = temp_var + (mol->levels[up].pop * mol->rad_trans[i].Bul - mol->levels[low].pop * mol->rad_trans[i].Blu) * 
+			dF_dPop_up = temp_var + (mol->levels[up].pop * mol->rad_trans[i].Bul - mol->levels[low].pop * mol->rad_trans[i].Blu) * 
 				dJ_dPop_up(common_factor, betaS, Sf, emiss, mol->rad_trans[i].demiss_dpop_up[up], mol->rad_trans[i].dkabs_dpop_up[up], mol);
 			#pragma omp atomic
 			Jac[low + up * n] += dF_dPop_up;
@@ -459,6 +459,7 @@ protected:
 		double vel_fac = 0.0;
 		double nu_delim = 1.0;
 		for (size_t ispec0 = 0; ispec0 < modelPhysPars::nSpecies; ispec0++) {
+			#pragma omp parallel for private(vel_fac, nu_delim)
 			for (size_t i = 0; i < mols[ispec0].rad_trans.size(); i++) {
 				for (size_t j = i; j < mols[ispec0].rad_trans.size(); j++) {
 					if (i == j) continue;
@@ -472,6 +473,7 @@ protected:
 					if (vel_fac < lineWidth) {
 						mols[ispec0].rad_trans[i].add_overlapped_line(ispec0, j, profile_shape(vel_fac));
 						mols[ispec0].rad_trans[j].add_overlapped_line(ispec0, i, profile_shape(vel_fac));
+						#pragma omp atomic
 						there_are_blends = true;
 					}
 				}
@@ -481,6 +483,7 @@ protected:
 			for (size_t ispec0 = 0; ispec0 < modelPhysPars::nSpecies; ispec0++) {
 				for (size_t ispec = 0; ispec < modelPhysPars::nSpecies; ispec++) {
 					if (ispec == ispec0) continue;
+					#pragma omp parallel for private(vel_fac, nu_delim)
 					for (size_t i = 0; i < mols[ispec0].rad_trans.size(); i++) {
 						for (size_t j = 0; j < mols[ispec].rad_trans.size(); j++) {
 							if (mols[ispec0].rad_trans[i].nu >= mols[ispec].rad_trans[j].nu) {
@@ -492,6 +495,7 @@ protected:
 							}
 							if (vel_fac < lineWidth) {
 								mols[ispec0].rad_trans[i].add_overlapped_line(ispec, j, profile_shape(vel_fac));
+								#pragma omp atomic
 								there_are_blends = true;
 							}
 						}
