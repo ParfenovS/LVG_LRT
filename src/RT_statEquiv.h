@@ -255,6 +255,11 @@ public:
 						rate = 0.5 * (rate1 + rate2);
 						tempFnorm1 = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate - MIN_NEWT_SCALE, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
 						tempFnorm2 = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate + MIN_NEWT_SCALE, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
+						if (tempFnorm1 * tempFnorm2 > 0.0) {
+							if (tempFnorm1 <= 0.0) rate = rate1;
+							else rate = rate2;
+							break;
+						}
 						Df_Drate = (tempFnorm2 - tempFnorm1);
 						if (Df_Drate > 0.0) rate2 = rate;
 						else if (Df_Drate < 0.0) rate1 = rate;
@@ -309,6 +314,7 @@ public:
 							rate = min(rate, mols[ispec].levels[i].pop / fabs(dpop[ispec][i]));
 						}
 					}
+					rate = max(rate, MIN_NEWT_SCALE);
 					double rate1 = MIN_NEWT_SCALE;
 					double rate2 = rate;
 					double tempFnorm1, tempFnorm2, Df_Drate, old_rate;
@@ -317,6 +323,11 @@ public:
 						rate = 0.5 * (rate1 + rate2);
 						tempFnorm1 = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate - MIN_NEWT_SCALE, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
 						tempFnorm2 = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate + MIN_NEWT_SCALE, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
+						if (tempFnorm1 * tempFnorm2 > 0.0) {
+							if (tempFnorm1 <= 0.0) rate = rate1;
+							else rate = rate2;
+							break;
+						}
 						Df_Drate = (tempFnorm2 - tempFnorm1);
 						if (Df_Drate > 0.0) rate2 = rate;
 						else if (Df_Drate < 0.0) rate1 = rate;
