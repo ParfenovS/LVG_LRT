@@ -63,6 +63,7 @@ public:
 
 	void add_overlapped_line(const size_t & blend_ispec, const size_t & blend_id, const double & vel_fac) 	// adds an element in the vector of lines that are overlapped with a given transition
 	{
+		#pragma omp critical
 		blends.push_back(lineOverlapping(blend_ispec, blend_id, vel_fac));
 	}
 };
