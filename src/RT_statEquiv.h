@@ -82,17 +82,18 @@ private:
 
 		double Fnorm = 0.0;
 		double pops_sum = 0.0;
-		#pragma omp parallel for reduction(+:Fnorm, pops_sum)
+		double F;
+		#pragma omp parallel for reduction(+:Fnorm, pops_sum) private(F)
 		for (size_t i = 0; i < maxPopid; i++) {
-			double F = 0.0;
+			F = 0.0;
 			for (size_t j = n; j-- > 0; ) F += A[i + j * n] * pop[j];
 			Fnorm += F * F * fscale[i];
 			mol->levels[i].pop = temp_pop[i];
 			pops_sum += pop[i];
 		}
-		#pragma omp parallel for reduction(+:Fnorm, pops_sum)
+		#pragma omp parallel for reduction(+:Fnorm, pops_sum) private(F)
 		for (size_t i = maxPopid + 1; i < n; i++) {
-			double F = 0.0;
+			F = 0.0;
 			for (size_t j = n; j-- > 0; ) F += A[i + j * n] * pop[j];
 			Fnorm += F * F * fscale[i];
 			mol->levels[i].pop = temp_pop[i];
@@ -100,7 +101,7 @@ private:
 		}
 		mol->levels[maxPopid].pop = temp_pop[maxPopid];
 		pops_sum += pop[maxPopid];
-		double F = this->partition_function_ratio[mol->idspec] - pops_sum;
+		F = this->partition_function_ratio[mol->idspec] - pops_sum;
 		Fnorm += F * F * fscale[maxPopid];
 		return sqrt(Fnorm);
 		//return sqrt(fabs(Fnorm - (n - 1)));
