@@ -32,13 +32,14 @@ private:
 		double pops_sum = 0.0;
 		double Fnorm = 0.0;
 		#pragma omp parallel for reduction(+:pops_sum) reduction(max:Fnorm)
-		for (size_t i = 0; i < maxPopid; i++) {
+		for (size_t ii = n; ii > maxPopid + 1; --ii) {
+			const size_t i = ii - 1;
 			F[i] = 0.0;
 			for (size_t j = n; j-- > 0; ) {
 				F[i] += A[i + j * n] * mol->levels[j].pop;
 			}
 			F[i] = - F[i];
-			Fnorm = max(F[i] * F[i] * fscale[i], Fnorm);
+			Fnorm = max(fabs(F[i] * fscale[i]), Fnorm);
 			B[i] = 0.0;
 			//Fnorm += F[i] * F[i] * fscale[i];
 			pops_sum += mol->levels[i].pop;
@@ -48,13 +49,14 @@ private:
 		Jac[maxPopid + maxPopid * n] = 1.0;
 		A[maxPopid + maxPopid * n] = 1.0;
 		#pragma omp parallel for reduction(+:pops_sum) reduction(max:Fnorm)
-		for (size_t i = maxPopid + 1; i < n; i++) {
+		for (size_t ii = maxPopid; ii > 0; --ii) {
+			const size_t i = ii - 1;
 			F[i] = 0.0;
 			for (size_t j = n; j-- > 0; ) {
 				F[i] += A[i + j * n] * mol->levels[j].pop;
 			}
 			F[i] = - F[i];
-			Fnorm = max(F[i] * F[i] * fscale[i], Fnorm);
+			Fnorm = max(fabs(F[i] * fscale[i]), Fnorm);
 			B[i] = 0.0;
 			//Fnorm += F[i] * F[i] * fscale[i];
 			pops_sum += mol->levels[i].pop;
@@ -63,10 +65,10 @@ private:
 		}
 		pops_sum += mol->levels[maxPopid].pop;
 		F[maxPopid] = this->partition_function_ratio[mol->idspec] - pops_sum;
-		Fnorm = max(F[maxPopid] * F[maxPopid] * fscale[maxPopid], Fnorm);
+		Fnorm = max(fabs(F[maxPopid] * fscale[maxPopid]), Fnorm);
 		//Fnorm += F[maxPopid] * F[maxPopid] * fscale[maxPopid];
 		B[maxPopid] = this->partition_function_ratio[mol->idspec]; // the sum of populations should be = partition functions ratio or = 1 multiplied by A[0][0] for numerical stability
-		return sqrt(Fnorm);
+		return Fnorm;
 	}
 
 	double getF(vector <double> & A, vector <double> & pop, vector <double> & temp_pop, const vector <double> & dpop, const double & rate, const vector <double> & fscale, const size_t & maxPopid, beta_LVG& LVG_beta, molModel* mol)	// fill the matrix A, vector B from the statistical equilibrium equations system A*pop=B, and Jacobian Jac from the non-linear system of equations Jac*dpop=-F
@@ -84,25 +86,31 @@ private:
 		double pops_sum = 0.0;
 		double F;
 		#pragma omp parallel for reduction(+:Fnorm, pops_sum) private(F)
-		for (size_t i = 0; i < maxPopid; i++) {
+		for (size_t ii = n; ii > maxPopid + 1; --ii) {
+			const size_t i = ii - 1;
 			F = 0.0;
-			for (size_t j = n; j-- > 0; ) F += A[i + j * n] * pop[j];
-			Fnorm += F * F * fscale[i];
-			mol->levels[i].pop = temp_pop[i];
-			pops_sum += pop[i];
-		}
-		#pragma omp parallel for reduction(+:Fnorm, pops_sum) private(F)
-		for (size_t i = maxPopid + 1; i < n; i++) {
-			F = 0.0;
-			for (size_t j = n; j-- > 0; ) F += A[i + j * n] * pop[j];
-			Fnorm += F * F * fscale[i];
+			for (size_t j = n; j-- > 0; ) {
+				F += A[i + j * n] * pop[j];
+			}
+			Fnorm += (F * fscale[i]) * (F * fscale[i]);
 			mol->levels[i].pop = temp_pop[i];
 			pops_sum += pop[i];
 		}
 		mol->levels[maxPopid].pop = temp_pop[maxPopid];
+		#pragma omp parallel for reduction(+:Fnorm, pops_sum) private(F)
+		for (size_t ii = maxPopid; ii > 0; --ii) {
+			const size_t i = ii - 1;
+			F = 0.0;
+			for (size_t j = n; j-- > 0; ) {
+				F += A[i + j * n] * pop[j];
+			}
+			Fnorm += (F * fscale[i]) * (F * fscale[i]);
+			mol->levels[i].pop = temp_pop[i];
+			pops_sum += pop[i];
+		}
 		pops_sum += pop[maxPopid];
 		F = this->partition_function_ratio[mol->idspec] - pops_sum;
-		Fnorm += F * F * fscale[maxPopid];
+		Fnorm += (F * fscale[maxPopid]) * (F * fscale[maxPopid]);
 		return sqrt(Fnorm);
 		//return sqrt(fabs(Fnorm - (n - 1)));
 	}
@@ -127,6 +135,25 @@ private:
 				mols[ispec].rad_trans[i].tau *= beamH;
 			}
 		}
+	}
+
+	double linesearch(const double & max_rate, vector <double> & A, vector <double> & Jac, vector <double> & pop, const vector <double> & dpop, const vector <double> & fscale, const size_t & maxPopid, beta_LVG& LVG_beta, molModel* mol)
+	{
+		double rate1 = MIN_NEWT_SCALE;
+		double rate2 = max_rate;
+		double rate = 0.0;
+		double tempFnorm1, tempFnorm2, Df_Drate, old_rate;
+		do {
+			old_rate = rate;
+			rate = 0.5 * (rate1 + rate2);
+			tempFnorm1 = getF(A, Jac, pop, dpop, rate - MIN_NEWT_SCALE, fscale, maxPopid, LVG_beta, mol);
+			tempFnorm2 = getF(A, Jac, pop, dpop, rate + MIN_NEWT_SCALE, fscale, maxPopid, LVG_beta, mol);
+			Df_Drate = (tempFnorm2 - tempFnorm1);
+			if (Df_Drate > 0.0) rate2 = rate;
+			else if (Df_Drate < 0.0) rate1 = rate;
+			else break;
+		} while (fabs(rate - old_rate) > NEWT_SCALE_REL_ACCURACY * old_rate);
+		return rate;
 	}
 
 public:
@@ -209,7 +236,8 @@ public:
 					fscale[ispec][i] += A[ispec][i + j * mols[ispec].levels.size()] * mols[ispec].levels[j].pop;
 				}
 				fscale[ispec][i] = max(10 * MAX_DpopsDt_EPS, fabs(fscale[ispec][i]));
-				fscale[ispec][i] = 1.0 / (fscale[ispec][i] * fscale[ispec][i]);
+				fscale[ispec][i] = 1.0 / fscale[ispec][i];
+				fscale[ispec][i] = max(fscale[ispec][i], DBL_MIN);
 			}
 			fscale[ispec][max_pop_id[ispec]] = 1.0;
 		}
@@ -247,24 +275,7 @@ public:
 					}
 				}
 				if (rate > MIN_NEWT_SCALE) {
-					double rate1 = MIN_NEWT_SCALE;
-					double rate2 = rate;
-					double tempFnorm1, tempFnorm2, Df_Drate, old_rate;
-					do {
-						old_rate = rate;
-						rate = 0.5 * (rate1 + rate2);
-						tempFnorm1 = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate - MIN_NEWT_SCALE, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
-						tempFnorm2 = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate + MIN_NEWT_SCALE, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
-						if (tempFnorm1 * tempFnorm2 > 0.0) {
-							if (tempFnorm1 <= 0.0) rate = rate1;
-							else rate = rate2;
-							break;
-						}
-						Df_Drate = (tempFnorm2 - tempFnorm1);
-						if (Df_Drate > 0.0) rate2 = rate;
-						else if (Df_Drate < 0.0) rate1 = rate;
-						else break;
-					} while (fabs(rate - old_rate) > NEWT_SCALE_REL_ACCURACY * old_rate);
+					rate = linesearch(rate, A[ispec], Jac[ispec], pop[ispec], dpop[ispec], fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
 					/*
 					#define NUM_OF_NEWT_SCALE_GRID_POINTS 10                // the number of points in the grid of Newton step scales used for linesearch
 					#define NUM_OF_NEWT_SCALE_GRID_REFINEMENTS 4            // the number of refinements of the grid of Newton step scales
@@ -285,8 +296,8 @@ public:
 						rate1 = max(MIN_NEWT_SCALE, rate - rate_step);
 						rate2 = min(max_rate, rate + rate_step);
 					}*/
-					tempFnorm1 = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], 0.0, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
-					tempFnorm2 = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
+					double tempFnorm1 = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], 0.0, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
+					double tempFnorm2 = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
 					Fnorm_old[ispec] = tempFnorm1;
 					if (fabs(tempFnorm2 - tempFnorm1) > (0.5 * MIN_FNORM_RELATIVE_DECREASE) * (tempFnorm1 + tempFnorm2)) {
 						newton_rates[ispec] = rate;
@@ -315,24 +326,7 @@ public:
 						}
 					}
 					rate = max(rate, MIN_NEWT_SCALE);
-					double rate1 = MIN_NEWT_SCALE;
-					double rate2 = rate;
-					double tempFnorm1, tempFnorm2, Df_Drate, old_rate;
-					do {
-						old_rate = rate;
-						rate = 0.5 * (rate1 + rate2);
-						tempFnorm1 = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate - MIN_NEWT_SCALE, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
-						tempFnorm2 = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate + MIN_NEWT_SCALE, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
-						if (tempFnorm1 * tempFnorm2 > 0.0) {
-							if (tempFnorm1 <= 0.0) rate = rate1;
-							else rate = rate2;
-							break;
-						}
-						Df_Drate = (tempFnorm2 - tempFnorm1);
-						if (Df_Drate > 0.0) rate2 = rate;
-						else if (Df_Drate < 0.0) rate1 = rate;
-						else break;
-					} while (fabs(rate - old_rate) > NEWT_SCALE_REL_ACCURACY * old_rate);
+					rate = linesearch(rate, A[ispec], Jac[ispec], pop[ispec], dpop[ispec], fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
 					newton_rates[ispec] = rate;
 					Fnorm_old[ispec] = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], 0.0, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
 					Fnorm_new[ispec] = getF(A[ispec], Jac[ispec], pop[ispec], dpop[ispec], rate, fscale[ispec], max_pop_id[ispec], LVG_beta, &mols[ispec]);
@@ -361,7 +355,8 @@ public:
 							fscale[ispec][i] += A[ispec][i + j * mols[ispec].levels.size()] * mols[ispec].levels[j].pop;
 						}
 						fscale[ispec][i] = max(10 * MAX_DpopsDt_EPS, fabs(fscale[ispec][i]));
-						fscale[ispec][i] = 1.0 / (fscale[ispec][i] * fscale[ispec][i]);
+						fscale[ispec][i] = 1.0 / fscale[ispec][i];
+						fscale[ispec][i] = max(fscale[ispec][i], DBL_MIN);
 					}
 					fscale[ispec][max_pop_id[ispec]] = 1.0;
 				}
