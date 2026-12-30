@@ -569,7 +569,7 @@ protected:
 				levelWithMaxRPopDiff = i + 1; // note conversion from 0-based level indexing to 1-based
 				speciesWithMaxRPopDiff = mol->idspec + 1; // note conversion from 0-based level indexing to 1-based
 			}
-			if (pop[i] >= MAX_POP || pop[i] <= 0.0) {
+			if (pop[i] >= MAX_POP || pop[i] <= 0.0 || isnan(pop[i]) || isinf(pop[i])) {
 				there_were_bad_levels = true;
 				pop[i] = oldpops_Ng[i][Ng_order + 1];
 			}
@@ -584,7 +584,7 @@ protected:
 		}
 		double pops_sum = 0;
 		for (size_t i = mol->levels.size(); i-- > 0; ) {
-			if (MIN_POP <= pop[i] && pop[i] <= MAX_POP) mol->levels[i].pop = pop[i];
+			if (MIN_POP <= pop[i] && pop[i] <= MAX_POP && !isnan(pop[i]) && !isinf(pop[i])) mol->levels[i].pop = pop[i];
 			pops_sum += mol->levels[i].pop;
 		}
 		pops_sum = partition_function_ratio[mol->idspec] / pops_sum;
